@@ -1,0 +1,12 @@
+*.bak
+*.pyc
+.DS_Store
+.env
+.run/
+.venv-hermes/
+Markdown/
+PDF/
+__pycache__/
+data/
+index/
+outbox/

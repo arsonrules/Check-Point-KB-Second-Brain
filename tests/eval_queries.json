@@ -1,0 +1,192 @@
+[
+ {
+  "q": "policy installation failed on gateway error code 1-2000012",
+  "expect": [
+   "sk166194"
+  ]
+ },
+ {
+  "q": "audit log missing changes section after deleting object from network group",
+  "expect": [
+   "sk164057"
+  ]
+ },
+ {
+  "q": "SmartView Monitor shows wrong expiration date service blades",
+  "expect": [
+   "sk84580"
+  ]
+ },
+ {
+  "q": "traffic dropped after upgrade SecureXL bond misconfiguration",
+  "expect": [
+   "sk167613"
+  ]
+ },
+ {
+  "q": "LDAP authentication fails cannot assign requested address",
+  "expect": [
+   "sk182952"
+  ]
+ },
+ {
+  "q": "gateway drops HTTP requests without Host header after Jumbo Hotfix",
+  "expect": [
+   "sk183569"
+  ]
+ },
+ {
+  "q": "Endpoint VPN Dynamic ID second factor sending failure",
+  "expect": [
+   "sk182705"
+  ]
+ },
+ {
+  "q": "users randomly disconnected cluster SecureXL half-closed TCP connections expire early",
+  "expect": [
+   "sk180364"
+  ]
+ },
+ {
+  "q": "multinational validation errors after MDS upgrade R80.40",
+  "expect": [
+   "sk173005"
+  ]
+ },
+ {
+  "q": "cannot clone Threat Prevention profile execution error",
+  "expect": [
+   "sk166367"
+  ]
+ },
+ {
+  "q": "RADIUS authentication dropped Identity Awareness Remote Access VPN",
+  "expect": [
+   "sk42184"
+  ]
+ },
+ {
+  "q": "local users cannot log in SSH Gaia Portal",
+  "expect": [
+   "sk180727"
+  ]
+ },
+ {
+  "q": "cannot delete gateway object references deleted access policy cpm.elg",
+  "expect": [
+   "sk173467"
+  ]
+ },
+ {
+  "q": "remote access client traffic does not match encryption domain",
+  "expect": [
+   "sk105638"
+  ]
+ },
+ {
+  "q": "no logs from gateway in SmartLog communication to management server",
+  "expect": [
+   "sk104782"
+  ]
+ },
+ {
+  "q": "SmartConsole crashes Application Control offline update",
+  "expect": [
+   "sk123596"
+  ]
+ },
+ {
+  "q": "SNMP hardware sensors Maestro 16200 28000 cpstat os -f sensors empty",
+  "expect": [
+   "sk170333"
+  ]
+ },
+ {
+  "q": "Test SIC Status failed error no. 119 SIC not initialized",
+  "expect": [
+   "sk110885"
+  ]
+ },
+ {
+  "q": "SIP SBC connection dropped on cluster failover",
+  "expect": [
+   "sk164798"
+  ]
+ },
+ {
+  "q": "revert to snapshot fails superblock could not be read",
+  "expect": [
+   "sk176952"
+  ]
+ },
+ {
+  "q": "web application sessions drop randomly behind Maestro",
+  "expect": [
+   "sk180364"
+  ],
+  "hard": true
+ },
+ {
+  "q": "VPN client one-time code not delivered second factor login",
+  "expect": [
+   "sk182705"
+  ],
+  "hard": true
+ },
+ {
+  "q": "after installing jumbo some HTTP requests silently dropped by firewall",
+  "expect": [
+   "sk183569"
+  ],
+  "hard": true
+ },
+ {
+  "q": "VoIP calls drop when active firewall fails over",
+  "expect": [
+   "sk164798"
+  ],
+  "hard": true
+ },
+ {
+  "q": "trust between management and gateway broken, test SIC button fails",
+  "expect": [
+   "sk110885"
+  ],
+  "hard": true
+ },
+ {
+  "q": "firewall logs not showing up in SmartLog",
+  "expect": [
+   "sk104782"
+  ],
+  "hard": true
+ },
+ {
+  "q": "SmartConsole closes by itself importing application control update file",
+  "expect": [
+   "sk123596"
+  ],
+  "hard": true
+ },
+ {
+  "q": "cannot read temperature fan sensors through SNMP on 28000",
+  "expect": [
+   "sk170333"
+  ],
+  "hard": true
+ },
+ {
+  "q": "mobile VPN users traffic not encrypted, no matching VPN domain",
+  "expect": [
+   "sk105638"
+  ],
+  "hard": true
+ },
+ {
+  "q": "snapshot restore after reboot errors out superblock",
+  "expect": [
+   "sk176952"
+  ],
+  "hard": true
+ }
+]

@@ -1,0 +1,19 @@
+# Add under the top-level `mcp_servers:` in ~/.hermes/config.yaml  (token: `make hermes` fills it in)
+mcp_servers:
+  chkp_sk:                          # underscore on purpose: tool names stay valid
+    url: http://127.0.0.1:<SK_PORT>/mcp
+    headers:
+      Authorization: "Bearer <MCP_TOKEN>"
+    timeout: 120
+    tools:
+      include: [search_sk, get_sk, related_sk, get_sk_file, recent_sk, sync_status]
+  chkp_sk_fetch:                    # host-side fetch tools (stdio). `make fetch-venv` creates <REPO>/.venv-hermes
+    command: "<REPO>/.venv-hermes/bin/python"
+    args: ["<REPO>/hermes/mcp/chkp_fetch_mcp.py"]
+    env:
+      SK_DATA_DIR: "<SK_DATA_DIR>"
+      SK_API_URL: "http://127.0.0.1:<SK_PORT>"          # lets the container index new SKs within a minute
+      SK_API_TOKEN: "<MCP_TOKEN>"
+    timeout: 600                    # fetching takes 10-30 s per SK
+    tools:
+      include: [fetch_sk, fetch_login_sk, login_check, sync_now]

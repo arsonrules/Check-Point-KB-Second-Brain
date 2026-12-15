@@ -1,0 +1,27 @@
+services:
+  sk-api:
+    build: ./api
+    user: "${SK_UID:-1000}:${SK_GID:-1000}"
+    environment:
+      MCP_TOKEN: ${MCP_TOKEN:?run make init}
+      HOST_OUTBOX_DIR: ${OUTBOX_DIR:?run make init}    # host path Hermes sees; must not contain spaces
+      SCAN_INTERVAL: ${SCAN_INTERVAL:-300}
+      IM_MAX_FILE_MB: ${IM_MAX_FILE_MB:-10}
+      LLM_MODEL: ${LLM_MODEL:-}                        # empty = summarize_sk / ask_sk answer LLM_NOT_CONFIGURED
+      LLM_API_BASE: ${LLM_API_BASE:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_SUMMARY_MODEL: ${LLM_SUMMARY_MODEL:-}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-90}
+      SUMMARY_LANG: ${SUMMARY_LANG:-zh-TW}
+    volumes:
+      - "${SK_DATA_DIR:?run make init}:/data:ro"
+      - "${INDEX_DIR:-./index}:/index"
+      - "${OUTBOX_DIR}:/outbox"
+    ports: ["127.0.0.1:${SK_PORT:-8765}:8765"]       # host port only; change SK_PORT in .env if 8765 is taken
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
