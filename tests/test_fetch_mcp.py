@@ -36,7 +36,7 @@ r = fm.fetch_login_sk("sk700")
 assert r["fetched"] == ["sk700"] and not r["failed"], r
 assert "sk700" not in fm._failures()
 r = fm.sync_now(dry_run=True)
-assert r["exit"] == 0 and "待登入" in r["report"], r
+assert r["exit"] == 0 and "Login pending" in r["report"], r
 r = fm.login_check()                                             # nothing listens on port 1 -> clean "not logged in"
 assert r["logged_in"] is False and "sk_login.sh" in r["how_to_fix"], r
 print("PASS fetch_mcp")

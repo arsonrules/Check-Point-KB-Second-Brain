@@ -791,23 +791,23 @@ class Runner:
         ok, login, missing = b("ok"), b("login_required"), b("not_found")
         empty, deleted, pdfbad, errs = b("empty_content"), b("deleted"), b("pdf_failed"), b("error")
 
-        L = ["# Check Point SK — 無法自動取得的文章", "",
-             f"更新時間：{time.strftime('%Y-%m-%d %H:%M %Z')}",
-             f"已處理：{len(rows)} 篇 ／ 完整（.md + .pdf）：{len(ok)} 篇", "",
-             f"- 需要登入：{len(login)}",
-             f"- 不存在（HTTP 404）：{len(missing)}",
-             f"- 內容為空：{len(empty)}",
-             f"- 已刪除：{len(deleted)}",
-             f"- PDF 產生失敗（.md 已存）：{len(pdfbad)}",
-             f"- 抓取錯誤（可重跑）：{len(errs)}", "",
-             "> 需要登入的文章由 Check Point 的 SecureKnowledge 登入牆保護，匿名存取只會拿到空內容，需以有權限的帳號手動取得。", ""]
+        L = ["# Check Point SK — articles that could not be fetched automatically", "",
+             f"Updated: {time.strftime('%Y-%m-%d %H:%M %Z')}",
+             f"Processed: {len(rows)} / complete (.md + .pdf): {len(ok)}", "",
+             f"- Login required: {len(login)}",
+             f"- Not found (HTTP 404): {len(missing)}",
+             f"- Empty content: {len(empty)}",
+             f"- Deleted: {len(deleted)}",
+             f"- PDF generation failed (.md saved): {len(pdfbad)}",
+             f"- Fetch errors (safe to rerun): {len(errs)}", "",
+             "> Login-required articles sit behind the SecureKnowledge login wall: anonymous access returns empty content, so they must be fetched with an account that has access.", ""]
 
         def table(title, items, note=False):
             if not items:
                 return
             L.append(f"## {title}")
             L.append("")
-            L.append("| SK | 標題 | 連結 |" + (" 備註 |" if note else ""))
+            L.append("| SK | Title | Link |" + (" Note |" if note else ""))
             L.append("|---|---|---|" + ("---|" if note else ""))
             for r in items:
                 t = (r.get("title") or "").replace("|", "\\|")[:90]
@@ -815,12 +815,12 @@ class Runner:
                 L.append(line + (f" {r.get('note','')} |" if note else ""))
             L.append("")
 
-        table("需要登入（SecureKnowledge 登入牆）", login)
-        table("不存在（HTTP 404）", missing)
-        table("內容為空 / 無正文", empty)
-        table("已刪除（isDeleted）", deleted)
-        table("PDF 產生失敗（.md 已存在）", pdfbad, True)
-        table("抓取錯誤（可重跑）", errs, True)
+        table("Login required (SecureKnowledge login wall)", login)
+        table("Not found (HTTP 404)", missing)
+        table("Empty content / no body", empty)
+        table("Deleted (isDeleted)", deleted)
+        table("PDF generation failed (.md exists)", pdfbad, True)
+        table("Fetch errors (safe to rerun)", errs, True)
 
         with open(os.path.join(self.out, "TODO.md"), "w", encoding="utf-8") as fh:
             fh.write("\n".join(L) + "\n")

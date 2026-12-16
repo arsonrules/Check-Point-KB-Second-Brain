@@ -11,7 +11,7 @@ class H(BaseHTTPRequestHandler):
         if "JSON only" in sysmsg:
             txt = '{"queries": ["R81.20 Jumbo Hotfix Take 158 internet connectivity after upgrade", "HTTPS Inspection slow"]}'
         else:
-            txt = "**結論** 關閉 SecureXL 可暫時解決：`fwaccel off`；另有 `fwaccel nonexistent --flag`。 [sk1000007]"
+            txt = "**Conclusion** Turning SecureXL off is a temporary fix: `fwaccel off`; also `fwaccel nonexistent --flag`. [sk1000007]"
         out = {"id": "x", "object": "chat.completion", "created": 0, "model": body["model"],
                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": txt}}],
                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}

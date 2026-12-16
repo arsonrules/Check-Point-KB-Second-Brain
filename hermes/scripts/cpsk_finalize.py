@@ -34,22 +34,22 @@ with open(os.path.join(OUT, "_index.csv"), "w", newline="", encoding="utf-8") as
 md_files = [f for f in os.listdir(os.path.join(OUT, "Markdown")) if f.endswith(".md")]
 pdf_files = [f for f in os.listdir(os.path.join(OUT, "PDF")) if f.endswith(".pdf")]
 
-L = ["# Check Point SK 下載狀態", "",
-     f"更新時間：{time.strftime('%Y-%m-%d %H:%M %Z')}", "",
-     f"- SK 總數：**{len(rows)}**",
-     f"- 成功（md + pdf）：**{len(ok)}**",
-     f"- Markdown 檔數：{len(md_files)}　PDF 檔數：{len(pdf_files)}",
-     f"- 未完成：**{len(bad)}**", ""]
+L = ["# Check Point SK download status", "",
+     f"Updated: {time.strftime('%Y-%m-%d %H:%M %Z')}", "",
+     f"- Total SKs: **{len(rows)}**",
+     f"- Succeeded (md + pdf): **{len(ok)}**",
+     f"- Markdown files: {len(md_files)}, PDF files: {len(pdf_files)}",
+     f"- Incomplete: **{len(bad)}**", ""]
 
 if bad:
-    L += ["## 需要人工處理（無法下載 / 需登入 / 不存在）", "",
-          "| SK ID | 狀態 | 說明 | 連結 |", "|---|---|---|---|"]
+    L += ["## Needs manual attention (cannot download / login required / not found)", "",
+          "| SK ID | Status | Note | Link |", "|---|---|---|---|"]
     for r in sorted(bad, key=lambda x: int("".join(c for c in x["id"] if c.isdigit()) or 0)):
         L.append(f"| {r['id']} | {r.get('result','')} | {r.get('note','') or '-'} | "
                  f"https://support.checkpoint.com/results/sk/{r['id']} |")
 else:
-    L += ["## 需要人工處理", "",
-          "無。所有 SK 皆已取得 Markdown 與 PDF。", ""]
+    L += ["## Needs manual attention", "",
+          "None. Every SK has both Markdown and PDF.", ""]
 
 with open(os.path.join(OUT, "TODO.md"), "w", encoding="utf-8") as fh:
     fh.write("\n".join(L) + "\n")

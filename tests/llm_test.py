@@ -18,7 +18,8 @@ s = get("/summary/sk1000007")
 if "error" in s:
     sys.exit(f"summary failed: {s}")
 print(f"[{s['model']}] cached={s['cached']} unverified={s['unverified']}\n{s['summary']}\n")
-a = get("/ask?" + urllib.parse.urlencode({"q": "升級到 R81.20 Jumbo take 158 之後無法上網怎麼辦"}))
+# the question is Chinese on purpose (escaped): it tests the rewrite to English keywords
+a = get("/ask?" + urllib.parse.urlencode({"q": "\u5347\u7d1a\u5230 R81.20 Jumbo take 158 \u4e4b\u5f8c\u7121\u6cd5\u4e0a\u7db2\u600e\u9ebc\u8fa6"}))
 if "error" in a:
     sys.exit(f"ask failed: {a}")
 print(f"queries={a['queries']}\nsources={[x['sk_id'] for x in a['sources']]}\n{a['answer']}")

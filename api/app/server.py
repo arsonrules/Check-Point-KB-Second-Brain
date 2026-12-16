@@ -27,7 +27,7 @@ SCAN_INTERVAL = int(os.environ.get("SCAN_INTERVAL", "300"))
 MAX_FILE_MB = float(os.environ.get("IM_MAX_FILE_MB", "10"))
 MAX_CHARS = 30000                      # Hermes truncates tool output at 50 KB; stay well under
 SK_ID = re.compile(r"sk\d+")
-CJK = re.compile(r"[㐀-鿿]")
+CJK = re.compile(r"[\u3400-\u9fff]")             # CJK characters: the SK corpus is English
 
 _scan_lock = threading.Lock()
 _state = {"indexing": False, "last": {}}

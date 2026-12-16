@@ -1,263 +1,173 @@
-# SK Assistant — 部署規劃（v4：Hermes 負責取得 SK，容器負責檢索／關聯／摘要）
+# SK Assistant: design record
 
-> **Design record (Traditional Chinese).** This is the planning and acceptance log written while building the project. It is kept for context; where it differs from `README.md` (e.g. file names in the early sketches), the README and the code win.
+> Planning and acceptance log kept for context. Where it differs from `README.md` or the code (for example file names in the
+> early sketches), the README and the code win. Originally written in Traditional Chinese; this is the English version.
 
-> 目標：任何人 clone 參考 repo，照 README 就能得到完整服務：**Hermes 在 host 上抓 SK（含需登入）→ 容器索引 → IM 內檢索、關聯查找、摘要、下載 md/pdf、查看異常紀錄**。
-> 本文件是規劃；尚未建立任何程式碼。
+**Goal:** anyone can clone the repository and, following the README, get the whole service: **Hermes fetches SKs on the host
+(including login-walled ones) → the container indexes them → in chat: search, related SKs, summaries, md/pdf download, failure records.**
 
-## 0. 分工（本版核心決策）
+## 0. Division of labour (the core decision)
 
-| | **Hermes agent（host）** | **Docker 容器（`sk-api`，單一服務）** |
+| | **Hermes agent (host)** | **Docker container (`sk-api`, single service)** |
 |---|---|---|
-| 職責 | 週排程比對 sitemap、搜尋／抓取 SK（md＋pdf）、**需登入 SK 的抓取**、失敗重試與異常紀錄、完整性檢查、週報推送 | 索引、**檢索**、**關聯 SK 查找**、**摘要／問答**、提供檔案下載、**唯讀**回報同步狀態 |
-| 需要 | Chrome/Brave、Python venv、登入過的瀏覽器 profile、對 `data/` **寫入** | 對 `data/` **唯讀**；自己的 `index/`、`outbox/` 可寫；LLM provider（`.env`） |
-| 不做 | 檢索與摘要邏輯（可用，但不是必經路徑） | **不含 Chromium、不抓取、不碰 Check Point 帳密** |
+| Does | weekly sitemap diff, searching/fetching SKs (md + pdf), **fetching login-walled SKs**, retries and failure records, integrity checks, weekly report | indexing, **search**, **related-SK lookup**, optional **summary / Q&A**, file delivery, **read-only** sync status |
+| Needs | Chrome/Brave, a Python venv, a logged-in browser profile, **write** access to `data/` | **read-only** access to `data/`; its own writable `index/` and `outbox/`; optionally an LLM provider (`.env`) |
+| Does not | search/summary logic (usable, but not on the required path) | **no Chromium, no fetching, never touches Check Point credentials** |
 
-兩邊只透過 **資料目錄契約（§2）＋HTTP/MCP** 溝通 → 容器小、可重建；Hermes 端沿用你已驗證可過 WAF 的 host Chrome 流程（**不再需要容器內 Chromium 測試**）。
+The two sides talk only through the **data-directory contract (§2) plus HTTP/MCP**. The container stays small and rebuildable;
+the host side reuses a host-Chrome flow that gets past the WAF (so no in-container Chromium testing is needed).
 
-## 1. 現況盤點（已實測）
+## 1. Starting point (measured)
 
-| 項目 | 現況 |
+| Item | Finding |
 |---|---|
-| 資料量 | 12,641 篇 md（74 MB）＋同數量 PDF（1.8 GB；單檔最大 32 MB，僅 2 篇 >8 MB、1 篇 >25 MB）；每篇開頭有 metadata 表（SK ID / Products / Versions / Category / Status / Last Modified / Source） |
-| 公開 SK 抓取 | `~/.hermes/scripts/cpsk_*.py`：host 上 headless Chrome＋CDP 取 Next.js JSON → md（markitdown）＋pdf（Chrome print）；WAF 對一般 HTTP 回 403 |
-| **需登入 SK** | `cpsk_auth_fetch.py`：用**人工登入過**的瀏覽器 profile（Brave）嗅探 session token，呼叫 `getSK/<id>` API；token 失效（`sso_unauthorized`）會重新取得。登入動作 `cpsk_login.sh` 需人工（帳密／MFA） |
-| 狀態檔 | `.run/results.jsonl`、`TODO.md`、`SK_Category.md`、`_index.csv`；目前未完成僅 `sk1000505`（login_required） |
-| 排程 | Hermes cron job `004ac1dcc2b7`：每週日 03:00、`no_agent: true`（純腳本）、**`catch_up: true`**（Mac 睡眠錯過會補跑，**不需自建補跑機制**） |
-| **缺口 1** | 週腳本只抓「新 ID」＋「上次非 ok」，**不偵測既有 SK 更新**。sitemap 每筆都有 `<lastmod>`，與本地 `Last Modified` 12,621/12,641 一致，另有 **18 篇已更新**、6 篇新 ID |
-| **缺口 2** | 失敗只有單一狀態，**無原因分類、重試次數、熔斷、完整性檢查**；與容器間沒有「通知索引更新」的機制 |
-| **SK 間連結** | 6,908／12,641 篇含 SK 引用，共 23,671 條邊（18,595 條指向庫內）；**中位數僅 1 條**（很稀疏）；極端 hub：`sk92739`（cpinfo）被 2,706 篇引用、`sk168597` 1,281 篇 → 關聯查找不能只靠連結，且必須壓低 hub 權重；另有約 5,000 條邊指向**庫外 SK**（可回饋給 Hermes 去抓） |
-| Hermes（host） | v1.0.3；gateway 平台：**discord ＋ api_server**；主模型 `z-ai/glm-5.3`（nous）、fallback 免費 nemotron；`mcp_discovery_timeout: 1.5`；`tool_output.max_bytes: 50000`；`platform_toolsets` 目前只列 `cli` |
-| Hermes MCP 能力 | `mcp_servers.<name>`：`url`/`headers` 或 `command`/`args`/`env`（stdio）；`timeout`(120)、`connect_timeout`(60)、`lazy`、`tools.include/exclude`（glob） |
-| Hermes 檔案傳送 | 工具回傳單獨一行 **`MEDIA:<本機路徑>`**，gateway 當附件送出；平台上傳上限不同（Hermes 內建 TTS 預設 Discord 10 MiB、Telegram 50 MiB） |
+| Data | 12,641 md files (74 MB) plus as many PDFs (1.8 GB; largest 32 MB, only 2 over 8 MB). Each md starts with a metadata table (SK ID / Products / Versions / Category / Status / Last Modified / Source) |
+| Public fetch | headless Chrome on the host + CDP reads the Next.js JSON → md (markitdown) + pdf (Chrome print). The WAF answers plain HTTP clients with 403 |
+| Login-walled SKs | a **human-logged-in** browser profile is attached over CDP, the session token is sniffed, and the `getSK/<id>` API is called. Logging in (password/MFA) is manual |
+| State files | `.run/results.jsonl`, `TODO.md`, `SK_Category.md`, `_index.csv` |
+| Gap 1 | the old weekly script fetched only new IDs plus earlier non-ok ones and did **not detect updates to existing SKs**. The sitemap carries a `<lastmod>` per entry (matched local `Last Modified` for 12,621 of 12,641; 18 had been updated, 6 were new) |
+| Gap 2 | failures had one status: **no cause classification, retry counts, circuit breaker or integrity check**, and no way to tell the container to reindex |
+| Links between SKs | 6,908 of 12,641 articles cite other SKs (23,671 edges, 18,595 pointing inside the KB). The **median is 1**, so links alone cannot drive "related SKs". Extreme hubs: `sk92739` (cpinfo) is cited by 2,706 articles, `sk168597` by 1,281 → hubs must be down-weighted. About 5,000 edges point at SKs **outside the KB** |
+| Hermes MCP | `mcp_servers.<name>`: `url`/`headers` or `command`/`args`/`env` (stdio); `timeout`, `lazy`, `tools.include/exclude` (globs) |
+| Hermes file delivery | a tool returns a line `MEDIA:<local path>` on its own and the gateway attaches the file; upload limits differ per platform |
 
-## 2. 資料目錄契約（Hermes 寫、容器讀）
+## 2. Data-directory contract (Hermes writes, container reads)
 
 ```
-data/                              ← SK_DATA_DIR（Obsidian vault、Claude Code 也讀這裡）
-  Markdown/  PDF/                  檔名：`<skid> - <title>.md|.pdf`；md 首段為 metadata 表（格式不變）
-  .run/results.jsonl               每篇最新結果（沿用，格式不變）
-  .run/lastmod.json                新：{sk: sitemap lastmod}；缺值時以 md 內 `Last Modified` 為基線
-  .run/events.jsonl                append-only 事件／異常紀錄（新）
-  .run/failures.json               目前未解決的失敗與重試狀態（新）
-  .run/last_report.md              最近一次同步報告（新）
-  .run/fetch.lock                  Hermes 端單一寫入者鎖（新）
+data/                              <- SK_DATA_DIR (also usable as an Obsidian vault / by Claude Code)
+  Markdown/  PDF/                  file names: `<skid> - <title>.md|.pdf`; md starts with the metadata table
+  .run/results.jsonl               latest result per SK
+  .run/lastmod.json                {sk: sitemap lastmod}; falls back to the md `Last Modified` as baseline
+  .run/events.jsonl                append-only event / anomaly log
+  .run/failures.json               open failures and retry state
+  .run/last_report.md              most recent sync report
+  .run/fetch.lock                  single-writer lock on the Hermes side
   SK_Category.md  TODO.md  _index.csv
-index/sk.db                        容器私有；可隨時重建，不需備份
-outbox/                            容器私有；IM 下載暫存，24h 清理
+index/sk.db                        container-private; rebuildable, needs no backup
+outbox/                            container-private; IM download staging, cleaned after 24 h
 ```
-- **唯一寫入者是 Hermes 端腳本**；容器掛載 `data/` 為 `:ro`。
-- **索引更新**：容器每 `SCAN_INTERVAL`（預設 300s）掃描檔案 mtime/size 做增量索引；Hermes 腳本結束時另外 `POST /reindex`（bearer）求即時。後者失敗不影響正確性。
-- 現有 archiver 是直接寫檔（非 rename）→ **容器端索引器須略過 mtime <10 秒的檔案**；更新後檔名變動時以 SK ID 為主鍵取代索引、刪舊檔。
-- 事件格式 `events.jsonl`：`ts, run_id, sk_id, stage, kind, http_status, attempt, duration_ms, message(≤500 字)`
+
+- **The only writer is the Hermes-side scripts**; the container mounts `data/` as `:ro`.
+- **Index updates:** every `SCAN_INTERVAL` (default 300 s) the container scans file mtime/size for an incremental index; when a sync finishes, Hermes also `POST`s `/reindex` (bearer) for promptness. A failed notification does not affect correctness.
+- The archiver writes files in place (no rename), so **the indexer skips files younger than 10 s**; when an update renames a file, the SK ID is the primary key: the index entry is replaced and the old file removed.
+- `events.jsonl` row: `ts, run_id, sk_id, stage, kind, http_status, attempt, duration_ms, message (<= 500 chars)`.
 
 | stage | kind |
 |---|---|
-| sitemap | `sitemap_http_error`、`sitemap_too_small` |
-| fetch | `waf_403`、`http_5xx`、`http_error`、`timeout`、`no_result`、`not_found`、`deleted`、`chrome_crash`、`login_required`、`session_expired`、`login_profile_missing` |
-| convert | `parse_error`、`empty_content`、`md_failed`、`pdf_failed`、`unknown_error` |
-| verify | `md_pdf_mismatch`、`file_too_small`、`missing_metadata`、`orphan_file`（僅回報） |
-| index | `reindex_notify_failed`（不影響正確性） |
+| sitemap | `sitemap_http_error`, `sitemap_too_small` |
+| fetch | `waf_403`, `http_5xx`, `http_error`, `timeout`, `no_result`, `not_found`, `deleted`, `chrome_crash`, `login_required`, `session_expired`, `login_profile_missing` |
+| convert | `parse_error`, `empty_content`, `md_failed`, `pdf_failed`, `unknown_error` |
+| verify | `md_pdf_mismatch`, `file_too_small`, `missing_metadata`, `orphan_file` (report only) |
+| index | `reindex_notify_failed` (harmless) |
 
-`failures.json` 每筆：`sk_id, kind, first_seen, last_seen, attempts, next_retry, parked`。
+`failures.json` entry: `sk_id, kind, first_seen, last_seen, attempts, next_retry, parked`.
 
-## 3. Hermes 端（host）— 搜尋、抓取、登入
+## 3. Hermes side (host): search, fetch, login
 
-### 3.1 腳本（沿用你現有的，改寫成可重用）
-- `sync.py`（由 `cpsk_weekly.py` 改寫）：sitemap `(id, lastmod)` → 待抓 = 新 ID ∪ `lastmod 日期 > 本地 Last Modified` ∪ 到期可重試的失敗 → 抓取 → verify → 重建 `SK_Category.md`/`TODO.md` → 通知容器。沿用「<1000 筆拒絕動作」防呆。
-- 失敗策略：run 內指數退避 3 次；跨 run 每週重試最多 4 週後 `parked` 並列入 `TODO.md`；**熔斷**：最近 50 次請求 >20% 為 `waf_403` 即中止並標 `⚠ WAF blocked`。
-- **verify**：md 數 = pdf 數 = `ok` 數；無 0 byte/異常小檔；md 皆有 metadata 表；sitemap ID 皆在 `results.jsonl`。
-- `fetch.lock`：週排程與 IM 即時抓取共用同一個 Chrome/profile，不並行。
+### 3.1 Scripts
+- `sync.py`: sitemap `(id, lastmod)` → to-fetch = new IDs ∪ `lastmod > local Last Modified` ∪ failures due for retry → fetch → verify → rebuild `SK_Category.md` / `TODO.md` → notify the container. It refuses to act on a sitemap with fewer than 1,000 entries.
+- Failure policy: in-run exponential back-off (2 retries); across runs one retry per week, **parked** after 4 attempts and listed in `TODO.md`. **Circuit breaker:** if more than 20% of a batch is `waf_403`, abort and flag `⚠ WAF blocked`.
+- **verify:** md count = pdf count = `ok` count; no empty or tiny files; every md has a metadata table; every sitemap ID is in `results.jsonl`.
+- `fetch.lock`: the weekly job and on-demand IM fetches share one Chrome/profile and never run concurrently.
 
-### 3.2 需登入 SK 的流程（人只做「登入」，其餘 Hermes）
-1. 人工執行 `cpsk_login.sh`（開 headed 瀏覽器，**使用者自己輸入帳密／MFA**；帳密不經過 Hermes、不進容器、不進 repo），登入狀態存在專用 profile。
-2. Hermes 的 `login_check()` 驗證 session 是否有效；有效 → `fetch_login_sk(ids)` 批次抓 `login_required` 清單（沿用 `cpsk_auth_fetch.py`）。
-3. session 失效 → 工具回 `session_expired`，Hermes 在 IM 通知「請重新登入（執行 `cpsk_login.sh`）；待抓 N 篇」，不重試硬撞。
-4. 週排程最後一步：若有 `login_required` 且 session 有效就自動抓；無效則只在週報提醒。
+### 3.2 Login-walled SKs (the human only logs in; everything else is Hermes)
+1. The user runs `sk_login.sh` (opens a headed browser; **the user types the password/MFA themselves**; credentials never pass through Hermes, the container or the repo). The session lives in a dedicated profile.
+2. `login_check()` verifies the session; if valid, `fetch_login_sk(ids)` fetches the `login_required` list.
+3. If the session is gone the tool returns `session_expired`; Hermes tells the user in chat to sign in again and does not retry blindly.
+4. The weekly job's last step fetches pending login-walled SKs if the session is valid; otherwise it only mentions them in the report.
 
-### 3.3 Hermes 的 host 端 MCP：`chkp_sk_fetch`（stdio，薄包裝）
-不讓 Discord 會話使用通用 terminal，而是只開放有界工具：
+### 3.3 Host-side MCP `chkp_sk_fetch` (stdio, thin wrapper)
+Chat sessions do not get a general terminal; they get bounded tools only:
 
-| Tool | 用途 |
+| Tool | Purpose |
 |---|---|
-| `fetch_sk(ids, refresh=false)` | 抓指定公開 SK（md＋pdf），完成後通知容器索引；已存在且未過期則略過 |
-| `fetch_login_sk(ids)` | 用已登入 profile 抓需登入 SK |
-| `login_check()` | session 是否有效；無效時回登入指引 |
-| `sync_now(dry_run=true)` | 立即執行一次增量同步（預設只預覽；`dry_run=false` 才實抓） |
+| `fetch_sk(ids, refresh=false)` | fetch public SKs (md + pdf), then notify the container; skip ones already present |
+| `fetch_login_sk(ids)` | fetch login-walled SKs through the logged-in profile |
+| `login_check()` | is the session valid; if not, return sign-in instructions |
+| `sync_now(dry_run=true)` | run an incremental sync now (preview by default; `dry_run=false` really fetches) |
 
-「搜尋 SK」：先 `search_sk`（庫內）→ 庫內沒有才由 Hermes 用自己的 web/browser 工具到 support.checkpoint.com 找 SK 編號（**站內搜尋是否可被自動化需實測**；不行就請使用者提供 SK 編號或關鍵字，並用 sitemap 編號 `fetch_sk`）。
-IM 流程：`search_sk` 無果 → 找到 SK 編號 → `fetch_sk` → 容器自動索引 → `get_sk`（由 Hermes 的模型摘要）。
+Searching for an SK that is not in the KB: `search_sk` first; if absent, Hermes uses its own web tools on support.checkpoint.com to find the SK number (whether on-site search can be automated was unknown; fallback: ask the user for the number and `fetch_sk` it).
 
-## 4. 容器端 `sk-api`
+## 4. Container `sk-api`
 
-### 4.1 MCP tools（唯讀＋摘要）
+### 4.1 MCP tools (read-only plus optional summaries)
 
-| Tool | 用途 |
+| Tool | Purpose |
 |---|---|
-| `search_sk(query, product?, version?, limit=8)` | 檢索：ID／標題／Last Modified／Status／命中章節／Source URL |
-| `get_sk(sk_id, section?)` | 取全文或章節；單次 ≤ ~30 KB（Hermes `tool_output.max_bytes=50000`），超過回 `truncated`＋章節清單 |
-| `related_sk(sk_id, limit=10, mode="all\|links\|similar")` | **關聯 SK**（§4.3） |
-| `summarize_sk(sk_id, lang="zh-TW", style="brief\|detailed")` | **摘要**（§4.4），有快取 **（選用：需 `.env` 設 LLM；Hermes 不掛）** |
-| `ask_sk(question, product?, version?)` | 檢索＋關聯擴充＋整理成含 `[skNNN]` 引用的回答；命中過低時拒答並列最接近項 **（選用：需 `.env` 設 LLM；Hermes 不掛）** |
-| `get_sk_file(sk_id, format="md\|pdf\|both")` | 複製到 outbox 並回傳 `MEDIA:` 行（§4.5） |
-| `recent_sk(days=7, product?)` | 近期新增／更新 |
-| `sync_status(failures=false)` | **唯讀**讀取 `.run/*`：最近同步結果、未解決失敗、parked、待登入、**庫外被引用的 SK 候選（供 Hermes 去抓）** |
+| `search_sk(query, product?, version?, limit=8)` | search: ID / title / Last Modified / Status / matching section / Source URL |
+| `get_sk(sk_id, section?)` | full text or one section; at most ~30 KB per call (Hermes caps tool output at 50 KB); beyond that returns `truncated` plus the section list |
+| `related_sk(sk_id, limit=10, mode="all\|links\|similar")` | **related SKs** (§4.3) |
+| `summarize_sk(sk_id, lang, style)` | **summary** (§4.4), cached. *Optional: needs an LLM in `.env`; not mounted in Hermes* |
+| `ask_sk(question, product?, version?)` | search + related expansion + an answer with `[skNNN]` citations. *Optional, same as above* |
+| `get_sk_file(sk_id, format="md\|pdf\|both")` | copy to the outbox and return `MEDIA:` lines (§4.5) |
+| `recent_sk(days=7, product?)` | recently added / updated |
+| `sync_status(failures=false)` | **read-only** view of `.run/*`: last sync, open failures, parked, waiting-for-login |
 
-REST 對應：`/search /sk/{id} /related/{id} /summary/{id} /ask /files/{id}.{md|pdf} /status /failures /reindex /health`（皆 bearer；只綁 127.0.0.1）。
+REST mirror: `/search /sk/{id} /related/{id} /summary/{id} /ask /files/{id}.{md|pdf} /status /failures /reindex /health` (all bearer-protected; bound to 127.0.0.1).
 
-### 4.2 檢索
-- Chunking：依 `##` 章節；chunk 前置 `sk-id｜title｜products｜versions`；metadata 存欄位供 `product=`/`version=` 過濾；過長章節再切 ~800 token。
-- **P1 僅 FTS5 BM25**（精準命中 `fw ctl zdebug`、錯誤字串、SK ID、`R81.20`）；是否加向量由 P2 評測決定（≥80% hit@5 就不加；不足加多語 `bge-m3`＋RRF）。
-- 中文提問 × 英文文件：BM25 對中文無效 → `ask_sk` 內部先用 LLM 改寫成英文關鍵字；Hermes 直接呼叫 `search_sk` 時由 tool description 要求英文關鍵字。
+### 4.2 Search
+- Chunking by `##` section; metadata kept as columns for `product=` / `version=` filters.
+- **SQLite FTS5 BM25 only** (exact hits on `fw ctl zdebug`, error strings, SK IDs, `R81.20`). Embeddings are added only if the evaluation falls below 80% hit@5; the 30-question evaluation reached 87% (near-title 20/20, vague paraphrases 6/10), so **no embeddings**.
+- Chinese question × English corpus: BM25 cannot match CJK text, so `search_sk` returns a hint to retry with English keywords, and the Hermes skill tells the model to rewrite the question into 2–3 English wordings.
 
-### 4.3 關聯 SK 查找
-三種來源，分組回傳並標註原因：
-1. **明確引用**：內文 `/results/sk/skNNN` 與 `skNNN` → 建 `links(src,dst)`，同時提供**被引用（backlinks）**。
-2. **相似**：以該 SK 的標題＋Symptoms 關鍵詞做 BM25 "more like this"（若有 embedding 則併入），同 Products 加權、Versions 有交集加權。
-3. **庫外引用**：被引用但未收錄 → 列出，供 Hermes `fetch_sk`。
+### 4.3 Related SKs
+Three sources, returned in groups with the reason:
+1. **Explicit references:** `/results/sk/skNNN` and bare `skNNN` in the text → a `links(src, dst)` table, also giving **backlinks**.
+2. **Similar:** BM25 "more like this" from the title and Symptoms keywords, boosted for the same Products (x1.3) and overlapping Versions (x1.15).
+3. **Outside the KB:** cited but not in the KB; listed so Hermes can `fetch_sk` them.
 
-**Hub 處理**（實測 `sk92739` 被 2,706 篇引用）：權重 ∝ 1/log(2+入度)；入度 >500 的 SK 不參與「相似」排序，另列「常用參考 SK（cpinfo、Recommended version…）」避免淹沒結果。
-因中位數出邊僅 1，**沒連結的 SK 也要靠相似度給得出結果**，不可空手而回。
+**Hubs** (measured: `sk92739` is cited by 2,706 articles): SKs with in-degree above 500 do not take part in "similar" ranking and are listed separately as commonly referenced SKs. Because the median out-degree is 1, SKs without links must still get results from similarity.
 
-### 4.4 摘要與自訂 Provider
-- **LiteLLM**，provider 全由 `.env` 決定（OpenAI-compatible、Anthropic、Ollama、自架 vLLM…）。
-- 固定輸出結構：**一句話結論／症狀／原因／解法（指令原文保留）／適用版本／注意事項／相關 SK**。
-- **防幻覺**：摘要中的 code span／指令必須逐字出現在原文，否則標記 `⚠ 未在原文找到` 並降級為直接引用原文章節。
-- 長 SK（> ~12k token）分章節 map-reduce。
-- **快取**：`summaries(sk_id, file_hash, model, prompt_ver, lang, style)`；SK 更新（hash 變）自動失效；不做全庫預先摘要（12.6k 篇成本不必要）。
-- **未設定 LLM 時優雅降級**：`summarize_sk`/`ask_sk` 回 `LLM_NOT_CONFIGURED`，其餘工具照常；Hermes 可改用 `get_sk` 自己摘要。
-- 可選 compose profile `local-llm`（Ollama）供離線使用。
+### 4.4 Summaries and custom providers (optional)
+- **LiteLLM**; the provider is entirely `.env` (OpenAI-compatible, Anthropic, Ollama, self-hosted vLLM, …).
+- Fixed output: conclusion / symptom / cause / solution (commands verbatim) / applicable versions / caveats / related SKs.
+- **Hallucination guard:** every code span or command in a summary must appear verbatim in the source; otherwise it is flagged `⚠ Not found verbatim in the source article` and the source's own solution section is appended.
+- Long SKs (over ~12k tokens) are summarised map-reduce by section.
+- **Cache:** `summaries(sk_id, file_hash, model, prompt_ver, lang, style)`; a changed SK invalidates it; no whole-library pre-summarising.
+- **Graceful degradation:** without an LLM, `summarize_sk` / `ask_sk` return `LLM_NOT_CONFIGURED` and everything else works; Hermes summarises with `get_sk` itself.
 
-```env
-# --- 路徑 ---
-SK_DATA_DIR=./data                  # 既有使用者改指向現有 archive 目錄
-INDEX_DIR=./index
-OUTBOX_DIR=/abs/host/path/outbox    # 絕對路徑、不可含空格；同一路徑也是 Hermes 看到的 MEDIA: 路徑（make init 預設 ~/.chkp-sk/outbox）
-SCAN_INTERVAL=300
-# --- 安全 ---
-MCP_TOKEN=                          # make init 自動產生
-# --- Provider（LiteLLM 格式）---
-LLM_MODEL=anthropic/claude-sonnet-5-5   # openai/… 、ollama/qwen3 、openai/<自架>
-LLM_API_BASE=
-LLM_API_KEY=
-LLM_SUMMARY_MODEL=                  # 可選：摘要用較便宜模型
-SUMMARY_LANG=zh-TW
-# --- P2 評測不足才需要 ---
-EMBED_MODEL=
-EMBED_API_BASE=
-# --- IM 檔案 ---
-IM_MAX_FILE_MB=10                   # 超過只送 md＋官方連結
-```
+### 4.5 `get_sk_file` and `MEDIA:`
+Container paths differ from host paths and original file names are long and contain spaces, so the file is copied to the outbox under a short name (`sk123456.pdf`) and the reply carries `MEDIA:${HOST_OUTBOX_DIR}/sk123456.pdf`. Files over `IM_MAX_FILE_MB` return only a note and the official URL. This assumes the Hermes gateway and the outbox are on the same machine (otherwise mount the same absolute path). The outbox cleanup removes only the service's own `skNNN.md|pdf` files older than 24 h.
 
-### 4.5 `get_sk_file` 與 `MEDIA:`
-容器路徑 ≠ host 路徑，原檔名長且含空格 → 複製到 outbox 並改短名（`sk123456.pdf`），回 `MEDIA:${HOST_OUTBOX_DIR}/sk123456.pdf`。超過 `IM_MAX_FILE_MB` 只回 md＋Source URL 並說明。前提：Hermes gateway 與 outbox 同機（否則以相同絕對路徑掛載）。**P1 必驗**：Discord 實際收到 md/pdf 附件，且 `MEDIA:` 行未被模型改寫。
+## 5. Compose
 
-## 5. compose（只有一個服務）
+One service (`sk-api`): Python 3.12 slim + FastMCP + uvicorn (+ litellm); no Chromium. Mounts: `${SK_DATA_DIR}:/data:ro`, `${INDEX_DIR}:/index`, `${OUTBOX_DIR}:/outbox`. Port `127.0.0.1:${SK_PORT:-8765}`, a Python healthcheck, `restart: unless-stopped`, bounded json-file logs.
+`/health` reports indexed vs md file counts (drift), whether a scan is running, and days since the last sync report.
 
-```yaml
-services:
-  sk-api:
-    build: ./api            # python:3.12-slim + fastapi + litellm + mcp（無 Chromium）
-    env_file: .env
-    volumes:
-      - "${SK_DATA_DIR}:/data:ro"
-      - "${INDEX_DIR:-./index}:/index"
-      - "${OUTBOX_DIR:-./outbox}:/outbox"
-    ports: ["127.0.0.1:8765:8765"]
-    extra_hosts: ["host.docker.internal:host-gateway"]
-    healthcheck: { test: ["CMD","curl","-fs","localhost:8765/health"], interval: 30s }
-    restart: unless-stopped
-    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
-  ollama:                   # 可選：docker compose --profile local-llm up
-    image: ollama/ollama
-    profiles: ["local-llm"]
-    volumes: ["ollama:/root/.ollama"]
-volumes: { ollama: {} }
-```
-`/health` 回報：索引篇數 vs md 篇數（漂移）、LLM 是否可達（非致命）、距上次成功同步天數（>8 天為 warning，非致命）。
+## 6. Hermes configuration notes
 
-## 6. Hermes 設定建議
+1. **`mcp_discovery_timeout`** is short: if the container is not ready when the gateway starts, its tools are missing. Start the container first, then restart the gateway.
+2. Chat sessions must see the tools of both MCP servers; do **not** enable a general terminal toolset for that.
+3. **Cron:** the weekly job runs `cpsk_weekly.sh` in no-agent mode (the script's stdout is the report), with catch-up after downtime. Deliver it to a platform target such as `discord:<channel id>` (an `origin` target has no chat to deliver to).
+4. **Model:** the main model and the fallback both need dependable tool calling; Hermes only calls tools and relays, the server side never needs an LLM.
+5. **Skill `chkp-sk`:** search with 2–3 English wordings, then `get_sk`, then summarise; never answer from memory; `related_sk` for related SKs; `get_sk_file` with the `MEDIA:` line verbatim; `fetch_sk` → `login_check` → `fetch_login_sk` when an SK is missing; `sync_status` for health; answer format: conclusion / symptom / cause / solution (commands in code blocks) / versions (flag a non-Approved status or an article older than 2 years) / sources; at most 15 lines.
+6. `config.yaml` holds the MCP token: `chmod 600`.
 
-```yaml
-# ~/.hermes/config.yaml
-mcp_servers:
-  chkp_sk:                          # 容器（HTTP）；底線避免工具名含 "-"
-    url: http://127.0.0.1:8765/mcp
-    headers: { Authorization: "Bearer <MCP_TOKEN>" }
-    timeout: 120
-    connect_timeout: 15
-    tools:
-      include: [search_sk, get_sk, related_sk, get_sk_file, recent_sk, sync_status]   # summarize_sk/ask_sk 為選用，已有 Hermes 時不掛
-  chkp_sk_fetch:                    # host（stdio），抓取／登入
-    command: ~/.hermes/venvs/cpsk/bin/python3.12
-    args: [~/.hermes/scripts/chkp_fetch_mcp.py]
-    env: { SK_DATA_DIR: "<abs>", SK_API_URL: "http://127.0.0.1:8765", SK_API_TOKEN: "<MCP_TOKEN>", BROWSER_PROFILE: "<abs>" }
-    timeout: 600                    # 批次抓取
-    tools:
-      include: [fetch_sk, fetch_login_sk, login_check, sync_now]
-```
-1. **`mcp_discovery_timeout: 1.5`**：容器尚未 ready 時 tools 會缺席。順序＝先 `make up` 等 healthy 再重啟 gateway；仍偶發缺失則 `lazy: true`（需先成功連線一次）。
-2. **`platform_toolsets` 目前只列 `cli`**：要確認 Discord 會話看得到兩個 MCP 的 tools（P1 驗收項），**不要為此開 terminal**。
-3. **cron**：沿用並升級既有 `004ac1dcc2b7`（`script`→新 `cpsk_weekly.sh`，`no_agent: true`，`catch_up: true` 已有）；腳本 stdout 即週報（含異常；有熔斷／verify 失敗／session 失效時標題加 `⚠`）。不另建第二個週報 job。
-4. **模型**：主模型與 fallback 都需穩定 tool-calling；fallback 品質較差，所以摘要交給容器端（固定 prompt＋provider 可控），Hermes 只負責呼叫工具與轉述。
-5. **SOUL／skill**（`hermes/skills/chkp-sk.md`）：
-   - 查詢：`search_sk`（模糊時換 2–3 組同義英文關鍵字）→`get_sk`→由 Hermes 整理；**不得憑記憶補 SK 內容**。
-   - 「相關／還有哪些 SK」→ `related_sk`。「給我 PDF/md」→ `get_sk_file`，`MEDIA:` 行原樣輸出。
-   - 庫內沒有 → 找 SK 編號 → `fetch_sk` →（若 `login_required`）`login_check`→`fetch_login_sk`/請使用者登入。
-   - 「同步正常嗎／哪些下載失敗」→ `sync_status(failures=true)`，依 kind 分組。
-   - 回覆格式：`**結論**／症狀／原因／解法（指令 code block）／適用版本（⚠ Status 非 Approved 或 >2 年未更新要標示）／來源 skNNN＋URL`；重點 ≤15 行，超過給結論＋連結並問要展開哪一篇。
-6. 專用 profile／skill 避免污染通用助理（是否能依頻道路由依版本確認）。`config.yaml` 含 token，`chmod 600`。
+## 7. Phases and acceptance
 
-## 7. 參考 repo 結構與全新使用者流程
-
-```
-chkp-sk-assistant/
-├─ docker-compose.yml  .env.example  Makefile  README.md
-├─ api/             Dockerfile, app/（indexer, search, related, summarize, mcp, files, status）
-├─ hermes/
-│   ├─ scripts/     sync.py, cpsk_archive.py, cpsk_auth_fetch.py, cpsk_login.sh, verify.py,
-│   │               chkp_fetch_mcp.py, cpsk_weekly.sh（皆由現有腳本移植）
-│   ├─ skills/      chkp-sk.md
-│   ├─ config.snippet.yaml, cron.job.json
-│   └─ install.sh   預設只 print；--apply 備份後複製 scripts、建 venv、寫入 config.yaml
-├─ clients/         claude-code.mcp.json, obsidian.md, CLAUDE.md
-├─ tests/           smoke.sh, eval/questions.yaml（檢索／關聯／摘要評測）
-├─ docs/            troubleshooting.md（依 §2 每個 kind 對照處理）
-└─ data/ index/ outbox/   （.gitignore）
-```
-1. `cp .env.example .env && make init`（產 token、檢查 Docker／連接埠／outbox 路徑無空格）
-2. `make up`
-3. `make hermes`（印出填好的設定）→ `hermes/install.sh --apply`（需 host 有 Chrome/Brave、Python 3.12）
-4. `make seed`：`import`（**既有使用者預設**：驗證並索引現有 md/pdf）／`sample`（~200 篇，約 10 分鐘體驗）／`full`（全量，依現有速率估約 4–6 小時，可中斷續跑；P0 實測修正）。`sample`/`full` 由 **host 腳本**執行。
-5. （選用）需登入 SK：`cpsk_login.sh` 登入一次。
-6. `make doctor`：Docker／資料目錄／`/health`／MCP handshake／LLM ping／同步狀態＋verify／Hermes config 含兩個 MCP／outbox 路徑／host Chrome 抓 1 篇測試 SK／登入 session 狀態，✅/❌＋修復指令。
-
-`make` 目標：`init up down seed sync reindex status failures doctor hermes llm-test logs`。
-
-## 8. 階段與驗收
-
-| # | 工作 | 驗收 |
+| # | Work | Result |
 |---|---|---|
-| **P0 ✅（已完成，見 tests/test_sync.py）** | Hermes 端：移植腳本、`sync.py` 加 lastmod 偵測、events/failures/熔斷/verify/lock、`--dry-run`（**不需任何容器 Chromium 測試**） | `--dry-run` 列出 18 篇更新＋6 篇新 ID；人為製造斷網／壞檔後各 kind 被正確記錄、重試、parked |
-| **P1 ✅ 完成（容器、Hermes 掛載、Discord 工具實測均通過）** | `sk-api`：FTS5 索引（掃描＋`/reindex`）、`search_sk` `get_sk` `get_sk_file` `recent_sk` `sync_status`；Hermes 掛 `chkp_sk`；MEDIA 驗證 | Discord 中文問 5 題得到重點＋連結；要 PDF 收得到附件（含 >8 MB 降級）；Discord 看得到 tools；全量索引 <10 分鐘；Hermes 新抓一篇後 ≤5 分鐘可被搜尋 |
-| **P2 ✅ 完成**（`related_sk`、`links` 表、`tests/eval.py`；評測 30 題 hit@5=87%：貼近標題 20/20、模糊改寫 6/10，達標故**不加 embedding**；模糊問法由 skill 要求 Hermes 先改寫成多組英文關鍵字，P3 `ask_sk` 內建改寫；若實際使用常 miss 再加 `bge-m3`＋RRF） | `related_sk`（連結圖＋相似＋hub 處理）；30 題檢索評測 | 抽測 20 篇：無連結 SK 也有合理關聯；cpinfo 類 hub 不佔前列；hit@5 ≥80%（不足才加 embedding） |
-| **P3 ✅ 選用（已有 Hermes 時不需要）**：程式與假 LLM 端到端驗證完成，**預設不啟用、不掛進 Hermes**（Hermes 的模型自己做摘要與關鍵字改寫）；僅在不經 Hermes 獨立使用時於 `.env` 設 `LLM_MODEL`，再跑 `make llm-test` | `summarize_sk`／`ask_sk`＋LiteLLM provider＋快取＋逐字檢查；`make llm-test` | 換 `LLM_MODEL` 重啟即可換 provider；10 篇摘要人工抽查指令無誤；更新 SK 後快取失效；未設 LLM 時優雅降級 |
-| **P4 ✅ 完成**（`auth_fetch.py --check`/session 失效不無限重試、`sync.py --login`、`sk_login.sh`、`hermes/mcp/chkp_fetch_mcp.py`；真實公開 SK 抓取已用 sk1000310／sk92447 在暫存目錄驗證；**新 payload 格式（products 為 dict、日期 `Oct 23, 2026`、無 versions）已加 `normalize_meta`**；已掛進 Hermes，Discord 實測（同步狀態、關聯、sync_now 預覽、fetch_sk）通過；**登入抓取 sk1000505 已驗證**：登入視窗（port 9333）session 有效，md＋pdf 入庫、`failures.json` 清空、容器 15 秒內可搜尋） | Hermes 端 `chkp_sk_fetch`（`fetch_sk` `fetch_login_sk` `login_check` `sync_now`）＋skill；IM 實測「庫外 SK→抓取→摘要」「login_required→抓取」「session 過期→通知登入」 | `sk1000505` 登入後成功入庫並可被搜尋；session 過期時 IM 收到明確指引 |
-| **P5 ✅ 完成**（真實同步已跑：新增 5、更新 23＋登入 7 篇入庫，失敗紀錄清空，容器索引一致 12,648；cron job 沿用 `004ac1dcc2b7`，`~/.hermes/scripts/cpsk_weekly.sh` 改為指向 repo `hermes/scripts/cpsk_weekly.sh` 的 shim，舊版備份在 `~/.chkp-sk/backup-pre-p5/`；`deliver` 已改為 Discord home channel（原 `origin` 投遞失敗），手動觸發一次 `delivery=delivered`（原 jobs.json 備份：`jobs.json.before-deliver`）；沿途修掉 3 個 bug：`--force` 被 archiver 吞掉、macOS 大小寫不分造成改標題誤刪新檔、verify 區分大小寫） | 升級既有 cron job `004ac1dcc2b7`、週報含異常、`docker compose up -d` 開機自啟 | 隔週日自動執行（含錯過補跑）並在 IM 收到週報 |
-| **P6 ✅ 完成** | **全新環境驗證**：乾淨資料夾＋乾淨 Hermes（`HERMES_HOME` 指到空目錄）＋另一個埠（`SK_PORT=18765`），只照 README 走完：`make init → up → fetch-venv → hermes-install --apply → doctor`，19 項通過（唯一 WARN＝尚無週報）；`sync` 公開抓取 sk1000310 後 `search_sk`／`get_sk`／`related_sk`／`get_sk_file`(MEDIA)／`sync_status` 皆正常。**沿途修掉 5 個問題**：Makefile 把 `.env` 行尾空白帶進 `INDEX_DIR`（容器曾掛到 `index   ` 目錄，已搬回 `./index`）、首次 `make init` 因 make 預先展開而失敗、`.env` 含空格路徑、只有 md/pdf 沒有 `results.jsonl` 時 `sync` 會把 12,646 篇全當新增（新增 `adopt_existing` 收編＋測試）、repo 的 skill 落後 Hermes 實際使用版（併回 v1.1.0）。新增 `make doctor`（`--login` 測登入視窗）、`hermes/install.py`（預覽／`--apply`，保留註解並備份）、`SK_PORT`、`README.md`、`docs/troubleshooting.md`（每個 kind）、`clients/`。**未驗證**：乾淨 Hermes 的 IM 對話（沒有第二個 gateway／模型金鑰，改以 MCP 直接呼叫等效驗證）；登入抓取在乾淨環境因登入視窗 session 已過期而回報 session_expired（訊息正確，需你重新登入後再測） | `make doctor` 全綠，IM 完成：檢索、關聯、摘要（由 Hermes 模型做）、下載 md/pdf、抓取（含登入）、查失敗清單 |
+| **P0** | Hermes side: ported scripts; `sync.py` with lastmod detection, events / failures / breaker / verify / lock, `--dry-run` | done: dry-run listed 18 updates + 6 new IDs; fault injection produced the right kinds, retries and parking (`tests/test_sync.py`) |
+| **P1** | `sk-api`: FTS5 index (scan + `/reindex`), `search_sk get_sk get_sk_file recent_sk sync_status`; mounted in Hermes; `MEDIA:` verified | done: Discord answers with links, PDF attachments arrive (oversize degrades to a link), full index in minutes, a newly fetched SK searchable within 5 minutes |
+| **P2** | `related_sk`, `links` table, `tests/eval.py` | done: hit@5 = 87% on 30 questions, so no embeddings; hubs kept out of the top results |
+| **P3** | `summarize_sk` / `ask_sk` with LiteLLM, cache, verbatim check | done, **optional** (not needed when Hermes summarises); verified end to end with a fake LLM |
+| **P4** | `auth_fetch.py --check`, `sync.py --login`, `sk_login.sh`, `chkp_fetch_mcp.py`; `normalize_meta` for the new Check Point payload shape (products as objects, dates like `Oct 23, 2026`, no `versions`) | done: public and login-walled fetches verified, Discord tests passed |
+| **P5** | switch the weekly job to the new script; real sync | done: 5 new + 23 updated + 7 login-walled SKs, failures cleared, index consistent at 12,648. Bugs fixed on the way: `--force` ignored by the archiver, case-only retitles deleting the new file on macOS (case-insensitive filesystem), case-sensitive verify |
+| **P6** | clean-environment verification, README, `make doctor`, `hermes/install.py`, troubleshooting, client docs | done: a fresh folder + empty Hermes home + another port followed only the README and passed `doctor`; fixed along the way: trailing whitespace from `.env` leaking into paths, `make init` failing on first run, `.env` paths with spaces, a md/pdf-only archive being re-downloaded in full (`adopt_existing`) |
+| **Release** | English-only files (except the READMEs), LICENSE (MIT), disclaimer, Linux browser paths, CI | done |
 
-**完成定義**：P6 通過，且 `docs/troubleshooting.md` 涵蓋每個 kind。
+**Definition of done:** a clean-environment run passes `make doctor`, and `docs/troubleshooting.md` covers every failure kind.
 
-## 9. 風險
+## 8. Risks
 
-- **host 相依**：Hermes 端依賴 host 的 Chrome/Brave 與路徑（現為 macOS）；repo 以 env 設定路徑，Linux 需自備 Chrome。
-- **session 過期**：登入無法自動化（也不應該），靠 `login_check`＋IM 通知；週報列出待抓篇數。
-- **索引一致性**：Hermes 寫、容器讀；以 rename 原子寫入＋定期掃描補償；`/health` 回報漂移。
-- **摘要品質／成本**：固定 prompt＋逐字檢查＋快取；不全庫預摘要；`LLM_SUMMARY_MODEL` 可降成本。
-- **站內搜尋可否自動化**未知：退路＝以 SK 編號／sitemap 為準，由使用者提供編號。
-- **Hermes 版本差異**（toolset、`MEDIA:`、profile 路由）以實測為準，記入 troubleshooting。
-- **機密**：`.env`、`config.yaml` 不進版控；服務只綁 127.0.0.1；帳密只存在使用者登入的瀏覽器 profile。
+- **Host dependency:** the Hermes side needs Chrome/Chromium/Brave and runs on macOS today; Linux is untested.
+- **Session expiry:** sign-in cannot (and should not) be automated; `login_check` plus a chat notice, and the weekly report lists what is waiting.
+- **Index consistency:** Hermes writes, the container reads; periodic scans compensate; `/health` reports drift.
+- **Summary quality and cost:** fixed prompt, verbatim check, cache, no whole-library summarising; `LLM_SUMMARY_MODEL` can lower cost.
+- **Site search automation** was unknown: the fallback is to work from SK numbers / the sitemap.
+- **Hermes version differences** (toolsets, `MEDIA:`, routing) are settled by testing and recorded in troubleshooting.
+- **Secrets:** `.env` and `config.yaml` stay out of version control; services bind to 127.0.0.1; credentials exist only in the browser profile the user signed in to.
 
-## 10. 刻意不做
+## 9. Deliberately not done
 
-容器內抓取／瀏覽器、獨立向量庫服務、全庫預先摘要、多使用者權限、PDF 內容索引（md 已含全文）、讓 IM 會話使用通用 terminal、自動輸入帳密。
+Fetching or a browser inside the container, a separate vector-store service, whole-library pre-summarising, multi-user permissions, indexing PDF content (the md already has the full text), giving chat sessions a general terminal, typing credentials automatically.

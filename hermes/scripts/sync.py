@@ -344,13 +344,13 @@ def main() -> int:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            print("另一個同步程序正在執行（fetch.lock），本次略過。")
+            print("Another sync is already running (fetch.lock); skipping this run.")
             return 75
 
     res, lm, fails = load_results(), jload(LASTMOD, {}), jload(FAILS, {}).get("items", {})
     adopted = adopt_existing(res)
     if adopted:
-        print(f"收編既有檔案 {adopted} 篇（無 results.jsonl 紀錄）")
+        print(f"Adopted {adopted} existing files (no results.jsonl rows)")
     seed_failures(res, fails)
 
     sm: dict[str, str] = {}
@@ -358,24 +358,24 @@ def main() -> int:
         new, updated = [], []
         retry = [i.strip() for i in a.ids.split(",") if i.strip()] or sorted(i for i, f in fails.items() if f["kind"] == "login_required")
         if any(not re.fullmatch(r"sk\d+", i) for i in retry):
-            print("無效的 SK ID")
+            print("Invalid SK ID")
             return 2
     elif a.ids:
         new, updated, retry = [], [], [i.strip() for i in a.ids.split(",") if i.strip()]
         for i in retry:
             if not re.fullmatch(r"sk\d+", i):
-                print(f"無效的 SK ID：{i}")
+                print(f"Invalid SK ID: {i}")
                 return 2
     else:
         try:
             sm = sitemap()
         except RuntimeError as e:
             event("", "sitemap", "sitemap_http_error", message=e)
-            write_report([f"⚠ sitemap 取得失敗，本次未執行：{str(e)[:200]}"], aborted=True)
+            write_report([f"⚠ Could not fetch the sitemap; nothing was done: {str(e)[:200]}"], aborted=True)
             return 2
         if len(sm) < MIN_SITEMAP:
             event("", "sitemap", "sitemap_too_small", message=f"{len(sm)} ids < {MIN_SITEMAP}")
-            write_report([f"⚠ sitemap 只有 {len(sm)} 筆，拒絕動作"], aborted=True)
+            write_report([f"⚠ Sitemap has only {len(sm)} entries; refusing to act"], aborted=True)
             return 2
         new = sorted((i for i in sm if i not in res), key=lambda s: int(s[2:]))
         updated = []
@@ -398,14 +398,14 @@ def main() -> int:
 
     if DRY:
         print(f"sitemap={len(sm)} local_ok={counts['ok']} md={counts['md']} pdf={counts['pdf']}")
-        print(f"新增 {len(new)}：{', '.join(new[:20])}")
-        print(f"更新 {len(updated)}：" + ", ".join(f"{i}({l}→{d})" for i, l, d in updated[:30]))
-        print(f"待重試 {len(retry)}：{', '.join(retry[:20])}")
-        print(f"待登入 {len(pending_login)}：{', '.join(pending_login[:20])}")
+        print(f"New {len(new)}: {', '.join(new[:20])}")
+        print(f"Updated {len(updated)}: " + ", ".join(f"{i}({l}->{d})" for i, l, d in updated[:30]))
+        print(f"Retry {len(retry)}: {', '.join(retry[:20])}")
+        print(f"Login pending {len(pending_login)}: {', '.join(pending_login[:20])}")
         by: dict[str, int] = {}
         for _, k, _ in issues:
             by[k] = by.get(k, 0) + 1
-        print(f"verify：{by or '無異常'}")
+        print(f"verify: {by or 'no issues'}")
         return 0
 
     old_files = {i: (res[i].get("md"), res[i].get("pdf")) for i in todo if i in res}
@@ -461,30 +461,30 @@ def main() -> int:
             subprocess.run([sys.executable, os.path.join(HERE, script)], capture_output=True, timeout=1800)
         notify_api(ok_ids)
 
-    lines = [f"本次檢查：sitemap {len(sm)} 篇，新增 {len(new)}、更新 {len(updated)}、重試 {len(retry)}"]
-    lines.append(f"成功 {len(ok_ids)} 篇（md＋pdf 已寫入）；已恢復 {len(recovered)} 篇")
+    lines = [f"Checked: sitemap {len(sm)}, new {len(new)}, updated {len(updated)}, retry {len(retry)}"]
+    lines.append(f"Succeeded {len(ok_ids)} (md + pdf written); recovered {len(recovered)}")
     if removed_old:
-        lines.append(f"標題改變，已刪除舊檔 {len(removed_old)} 個")
+        lines.append(f"Title changed: removed {len(removed_old)} old file(s)")
     open_f = [f for f in fails.values() if not f["parked"] and f["kind"] != "login_required"]
     parked = [f for f in fails.values() if f["parked"]]
     login = [f["sk_id"] for f in fails.values() if f["kind"] == "login_required"]
     if SESSION_EXPIRED:
-        lines.insert(0, f"⚠ 登入已失效或沒有登入視窗：請執行 sk_login.sh 重新登入；{len(todo) - len(final)} 篇尚未抓取")
+        lines.insert(0, f"⚠ Login session expired or no login window: run sk_login.sh and sign in again; {len(todo) - len(final)} not fetched")
     if aborted:
-        lines.insert(0, f"⚠ WAF blocked：熔斷中止，尚有 {skipped} 篇未處理")
+        lines.insert(0, f"⚠ WAF blocked: circuit breaker tripped, {skipped} not processed")
     if open_f:
         by_kind: dict[str, list[str]] = {}
         for f in open_f:
             by_kind.setdefault(f["kind"], []).append(f["sk_id"])
-        lines.append("未解決失敗（下週重試）：" + "；".join(f"{k} {len(v)}（{', '.join(v[:5])}）" for k, v in by_kind.items()))
+        lines.append("Open failures (retried next week): " + "; ".join(f"{k} {len(v)} ({', '.join(v[:5])})" for k, v in by_kind.items()))
     if parked:
-        lines.append(f"已放棄自動重試（parked）{len(parked)} 篇：{', '.join(f['sk_id'] for f in parked[:10])}")
+        lines.append(f"Gave up retrying (parked) {len(parked)}: {', '.join(f['sk_id'] for f in parked[:10])}")
     if login:
-        lines.append(f"需登入 {len(login)} 篇：{', '.join(login[:10])}")
+        lines.append(f"Needs login ({len(login)}): {', '.join(login[:10])}")
     bad = [x for x in issues if x[1] != "orphan_file"]
     if bad:
-        lines.insert(0 if not aborted else 1, f"⚠ verify 發現 {len(bad)} 項異常（見 events.jsonl）")
-    lines.append(f"verify：md {counts['md']}／pdf {counts['pdf']}／ok {counts['ok']}")
+        lines.insert(0 if not aborted else 1, f"⚠ verify found {len(bad)} issue(s) (see events.jsonl)")
+    lines.append(f"verify: md {counts['md']} / pdf {counts['pdf']} / ok {counts['ok']}")
     write_report(lines, aborted=aborted)
     return 2 if aborted else 0
 
@@ -493,7 +493,7 @@ def write_report(lines: list[str], aborted: bool = False) -> None:
     text = "\n".join(lines)
     if not DRY:
         with open(REPORT, "w", encoding="utf-8") as fh:
-            fh.write(f"# SK 同步報告 {now()}\n\n" + "\n\n".join(f"- {l}" for l in lines) + "\n")
+            fh.write(f"# SK sync report {now()}\n\n" + "\n\n".join(f"- {l}" for l in lines) + "\n")
     print(text)
 
 

@@ -56,8 +56,7 @@ def unverified(answer: str, source: str) -> list[str]:
 def _warn(bad: list[str], lang: str) -> str:
     if not bad:
         return ""
-    head = "⚠ 以下內容在原文中找不到，請勿直接執行，以原文為準" if lang.lower().startswith("zh") else \
-           "⚠ Not found verbatim in the source article - do not run, check the original"
+    head = "⚠ Not found verbatim in the source article - do not run, check the original"
     return f"\n\n{head}: " + ", ".join(f"`{b}`" for b in bad)
 
 
@@ -119,7 +118,7 @@ def summarize(d: dict, text: str, lang: str = "", style: str = "standard") -> di
         if bad:                                                   # degrade: show the source's own fix next to the warning
             m = re.search(r"(?ms)^## (?:Solution|Resolution|Workaround)[^\n]*\n(.{0,2500})", text)
             if m:
-                out += "\n\n**原文 / Source excerpt**\n" + m.group(1).strip()
+                out += "\n\n**Source excerpt**\n" + m.group(1).strip()
         c.execute("INSERT OR REPLACE INTO summaries VALUES(?,?,?,?,?,?,?,?,?)",
                   (*key, out, json.dumps(bad), time.strftime("%Y-%m-%dT%H:%M:%S")))
         c.commit()

@@ -96,7 +96,8 @@ def search_finds_known_sk():
 def search_filters_and_chinese_hint():
     r = tool("search_sk", query="BGP", product="Scalable Platforms", limit=5)["results"]
     assert r and all("Scalable Platforms" in x["products"] for x in r), r
-    r = tool("search_sk", query="升級後無法連網")
+    # Chinese query (escaped): must return the "use English keywords" hint
+    r = tool("search_sk", query="\u5347\u7d1a\u5f8c\u7121\u6cd5\u9023\u7db2")
     assert not r["results"] and "English" in r["hint"], r
 
 

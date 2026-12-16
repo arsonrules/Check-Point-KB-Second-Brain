@@ -76,7 +76,7 @@ def test_dry_run_writes_nothing():
     e = Env(BASE_SM, BASE_LOCAL)
     before = e.tree()
     rc, out = e.run("--dry-run")
-    assert rc == 0 and "新增 3" in out and "更新 1：sk100(2026-01-01→2026-06-01)" in out, out
+    assert rc == 0 and "New 3" in out and "Updated 1: sk100(2026-01-01->2026-06-01)" in out, out
     assert e.tree() == before, "dry-run modified files"
 
 
@@ -93,8 +93,8 @@ def test_mixed_run_and_recovery():
     assert f["sk600"]["kind"] == "http_5xx" and f["sk600"]["attempts"] == 1 and f["sk600"]["next_retry"]
     ev = [x for x in e.events() if x["sk_id"] == "sk600"]
     assert [x["attempt"] for x in ev] == [1, 2, 3] and {x["kind"] for x in ev} == {"http_5xx"}, ev
-    assert "需登入 1" in out and "http_5xx" in out and "⚠" not in out, out
-    assert open(os.path.join(e.data, ".run", "last_report.md")).read().count("需登入") == 1
+    assert "Needs login (1)" in out and "http_5xx" in out and "⚠" not in out, out
+    assert open(os.path.join(e.data, ".run", "last_report.md")).read().count("Needs login") == 1
     # next week: sk600 recovers; the login-gated sk500 must not be retried automatically
     items = e.j("failures.json")
     items["items"]["sk600"]["next_retry"] = "2000-01-01T00:00:00"
@@ -103,7 +103,7 @@ def test_mixed_run_and_recovery():
     rc, out = e.run()
     ids = open(os.path.join(e.data, ".run", "sync_ids.txt")).read().split()
     assert rc == 0 and ids == ["sk600"], (ids, out)
-    assert "已恢復 1" in out and "sk600" not in e.j("failures.json")["items"] and "sk500" in e.j("failures.json")["items"]
+    assert "recovered 1" in out and "sk600" not in e.j("failures.json")["items"] and "sk500" in e.j("failures.json")["items"]
 
 
 def test_transient_failure_gets_parked_after_4_weeks():
@@ -132,7 +132,7 @@ def test_circuit_breaker():
     sm = {**BASE_LOCAL, **{f"sk9{n:02d}": "2026-12-10" for n in range(24)}}
     e = Env(sm, BASE_LOCAL, {f"sk9{n:02d}": "e403" for n in range(24)}, batch=12)
     rc, out = e.run()
-    assert rc == 2 and out.startswith("⚠ WAF blocked") and "尚有 12 篇未處理" in out, out
+    assert rc == 2 and out.startswith("⚠ WAF blocked") and "12 not processed" in out, out
     log = open(os.path.join(e.data, ".run", "archive.log")).read()
     assert log.count("ids exit=") == 1, "archiver kept running after breaker tripped"
     assert any("circuit breaker" in x.get("message", "") for x in e.events())
@@ -150,7 +150,7 @@ def test_verify_detects_missing_pdf():
 def test_truncated_sitemap_refused():
     e = Env(BASE_SM, BASE_LOCAL, min_sitemap=1000)
     rc, out = e.run()
-    assert rc == 2 and "拒絕動作" in out and any(x["kind"] == "sitemap_too_small" for x in e.events())
+    assert rc == 2 and "refusing to act" in out and any(x["kind"] == "sitemap_too_small" for x in e.events())
     assert not os.path.exists(os.path.join(e.data, ".run", "archive.log"))
 
 
@@ -165,7 +165,7 @@ def test_second_instance_is_locked_out():
 def test_explicit_ids_validated():
     e = Env(BASE_SM, BASE_LOCAL)
     rc, out = e.run("--ids", "sk1;rm -rf /")
-    assert rc == 2 and "無效" in out
+    assert rc == 2 and "Invalid" in out
 
 
 def _with_login_pending(*ids):
@@ -187,7 +187,7 @@ def test_login_mode_fetches_pending_and_clears_failure():
 def test_login_mode_session_expired_keeps_pending_and_says_so():
     e = _with_login_pending("sk700")
     rc, out = e.run("--login", FAKE_AUTH="expired")
-    assert rc == 0 and "登入已失效" in out and "sk_login.sh" in out, out
+    assert rc == 0 and "Login session expired" in out and "sk_login.sh" in out, out
     f = e.j("failures.json")["items"]["sk700"]
     assert f["kind"] == "login_required" and f["attempts"] == 0, f          # nothing was attempted: do not burn retries
     assert any(x["kind"] == "session_expired" for x in e.events())
@@ -214,14 +214,14 @@ def test_case_only_retitle_never_deletes_the_new_file():
 
 def test_login_mode_explicit_ids_validated():
     rc, out = _with_login_pending("sk700").run("--login", "--ids", "sk1;rm")
-    assert rc == 2 and "無效" in out
+    assert rc == 2 and "Invalid" in out
 
 
 def test_existing_archive_without_results_is_adopted_not_refetched():
     e = Env(BASE_SM, BASE_LOCAL)
     os.remove(os.path.join(e.data, ".run", "results.jsonl"))          # fresh install pointed at an existing md/pdf folder
     rc, out = e.run("--dry-run")
-    assert rc == 0 and "新增 3" in out and "更新 1" in out and "收編既有檔案 3" in out, out     # sk400/500/600 new, sk100 updated
+    assert rc == 0 and "New 3" in out and "Updated 1" in out and "Adopted 3 existing" in out, out     # sk400/500/600 new, sk100 updated
     assert not os.path.exists(os.path.join(e.data, ".run", "results.jsonl")), "dry-run must not write"
     rc, out = e.run("--limit", "1")
     assert rc == 0, out

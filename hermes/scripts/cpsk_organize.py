@@ -232,19 +232,19 @@ def write_index(recs):
             groups.setdefault(t, []).append(r)
 
     order = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-    L = ["# Check Point SK — 產品線分類索引", "",
-         f"更新時間：{time.strftime('%Y-%m-%d %H:%M %Z')}　｜　SK 總數：{len(recs)} 篇"
-         f"　｜　產品線：{len(groups)} 條", "",
-         "> 同一篇 SK 若標註多個 Products，會同時列在所屬的每一條產品線下。",
-         "> `Description` 由該 SK 的 Markdown 正文（Solution 及其後章節、Symptoms、Cause "
-         "的第一段實質內容）擷取，非人工潤稿。", "",
-         "## 產品線一覽", "", "| 產品線 | SK 數 |", "|---|---|"]
+    L = ["# Check Point SK — index by product line", "",
+         f"Updated: {time.strftime('%Y-%m-%d %H:%M %Z')} | Total SKs: {len(recs)}"
+         f" | Product lines: {len(groups)}", "",
+         "> An SK tagged with several Products is listed under every product line it belongs to.",
+         "> `Description` is extracted from the SK's Markdown body (the first substantive paragraph of Solution and "
+         "later sections, Symptoms, Cause); it is not hand-edited.", "",
+         "## Product lines", "", "| Product line | SKs |", "|---|---|"]
     for name, items in order:
         L.append(f"| [{cell(name)}](#{anchor(name)}) | {len(items)} |")
     L.append("")
 
     for name, items in order:
-        L += [f"## {name}", "", f"共 {len(items)} 篇", "",
+        L += [f"## {name}", "", f"{len(items)} SKs", "",
               "| SK ID | Products | Versions | Create | Last Modified | Source | Description |",
               "|---|---|---|---|---|---|---|"]
         for r in sorted(items, key=lambda x: int(re.sub(r"\D", "", x["sk"]) or 0)):

@@ -81,7 +81,7 @@ def _outcome(ids: list[str], rc: int, out: str) -> dict:
         res["error"] = "another sync/fetch is running (fetch.lock); try again in a few minutes"
     elif rc not in (0, 2):
         res["error"] = f"exit {rc}: {out[-300:]}"
-    if "登入已失效" in out:
+    if "Login session expired" in out:
         res["session_expired"] = True
         res["hint"] = "Not logged in. Ask the user to run sk_login.sh, sign in themselves and keep the window open, then retry. Never ask for their password or MFA code."
     elif any(f["kind"] == "login_required" for f in res["failed"]):
