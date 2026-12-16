@@ -14,7 +14,7 @@ spec.loader.exec_module(ts)
 e = ts._with_login_pending("sk700")
 os.environ.update(SK_DATA_DIR=e.data, SK_ARCHIVE_CMD=shlex.join([sys.executable, ts.FAKE]),
                   SK_AUTH_CMD=shlex.join([sys.executable, ts.FAKE_AUTH]), FAKE_PLAN=e.plan_path, SK_BACKOFF="0",
-                  SK_MIN_SITEMAP="3", SK_LOGIN_PORT="1")
+                  SK_MIN_SITEMAP="3", SK_LOGIN_PORT="1", SK_SITEMAP_INDEX="file://" + e.index)   # offline: fake sitemap
 spec = importlib.util.spec_from_file_location("fm", os.path.join(ROOT, "hermes", "mcp", "chkp_fetch_mcp.py"))
 fm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fm)
