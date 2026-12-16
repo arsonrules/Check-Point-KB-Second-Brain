@@ -187,7 +187,7 @@ def do_files(sk_id: str, fmt: str = "both") -> dict:
     now = time.time()
     for f in os.listdir(OUTBOX):                                                # 24h cleanup
         p = os.path.join(OUTBOX, f)
-        if os.path.isfile(p) and now - os.path.getmtime(p) > 86400:
+        if re.fullmatch(r"sk\d+\.(md|pdf)", f) and os.path.isfile(p) and now - os.path.getmtime(p) > 86400:   # only our own files
             os.remove(p)
     want = ["md", "pdf"] if fmt == "both" else [fmt]
     media, notes = [], []

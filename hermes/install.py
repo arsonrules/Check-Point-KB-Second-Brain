@@ -48,13 +48,13 @@ def main():
     E = env()
     if not E.get("MCP_TOKEN"):
         sys.exit("MCP_TOKEN missing: run make init")
-    data = os.path.abspath(os.path.join(REPO, E.get("SK_DATA_DIR", "./data")))
+    data = os.path.abspath(os.path.join(REPO, E.get("SK_DATA_DIR") or "./data"))
     snippet = open(os.path.join(REPO, "hermes", "config.snippet.yaml")).read()
-    for k, v in (("<MCP_TOKEN>", E["MCP_TOKEN"]), ("<REPO>", REPO), ("<SK_DATA_DIR>", data), ("<SK_PORT>", E.get("SK_PORT", "8765"))):
+    for k, v in (("<MCP_TOKEN>", E["MCP_TOKEN"]), ("<REPO>", REPO), ("<SK_DATA_DIR>", data), ("<SK_PORT>", E.get("SK_PORT") or "8765")):
         snippet = snippet.replace(k, v)
     want = yaml.load(snippet)["mcp_servers"]
     cfg_path = os.path.join(HH, "config.yaml")
-    cfg = yaml.load(open(cfg_path)) if os.path.exists(cfg_path) else {}
+    cfg = (yaml.load(open(cfg_path)) if os.path.exists(cfg_path) else None) or {}
     servers = cfg.get("mcp_servers") or {}
     todo = [n for n in want if n not in servers or a.force]
     plan = [f"config.yaml: {'add ' + ', '.join(todo) if todo else 'MCP servers already present (use --force to overwrite)'}"]
@@ -85,9 +85,13 @@ def main():
             servers[n] = want[n]
         buf = io.StringIO()
         yaml.dump(cfg, buf)
-        with open(cfg_path, "w") as f:
+        os.makedirs(HH, exist_ok=True)
+        tmp = cfg_path + ".tmp"                                   # holds the token: 0600 from creation, then atomic swap
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
             f.write(buf.getvalue())
-        os.chmod(cfg_path, 0o600)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, cfg_path)
     if not same_skill:
         os.makedirs(os.path.dirname(skill_dst), exist_ok=True)
         backup(skill_dst)

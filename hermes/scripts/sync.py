@@ -265,6 +265,8 @@ def run_archive(ids: list[str], login: bool = False) -> dict[str, dict]:
     except subprocess.TimeoutExpired:
         event("", "fetch", "timeout", message=f"archiver timeout {ARCHIVE_TIMEOUT}s for {len(ids)} ids")
     rows: dict[str, dict] = {}
+    if not os.path.exists(RESULTS):                              # archiver died before its first result
+        return rows
     with open(RESULTS, encoding="utf-8") as fh:
         fh.seek(offset)
         for line in fh:

@@ -97,7 +97,7 @@ def main():
         say("FAIL", "docker not installed", "install Docker Desktop / Docker Engine")
         return finish()
     rc, out = run(["docker", "compose", "ps", "--format", "{{.Service}} {{.Status}}"])
-    say("OK" if rc == 0 and "healthy" in out else "FAIL", "sk-api container: " + (out.strip() or "not running"),
+    say("OK" if rc == 0 and re.search(r"\(healthy\)", out) else "FAIL", "sk-api container: " + (out.strip() or "not running"),
         "make up   (Docker Desktop: Settings > General > Start Docker Desktop when you sign in)")
     st, b = http("/health")
     h = json.loads(b) if st == 200 else {}
@@ -106,14 +106,17 @@ def main():
         say("OK" if h["docs"] == h["md_files"] else "WARN", f"index: {h['docs']} docs / {h['md_files']} files (drift {h['drift']})",
             "wait one scan (5 min) or make reindex; if it stays: make logs")
     st, r = mcp("tools/list", {}, token)
-    tools = [t["name"] for t in r["result"]["tools"]] if st == 200 and isinstance(r, dict) else []
+    tools = [t["name"] for t in r.get("result", {}).get("tools", [])] if st == 200 and isinstance(r, dict) else []
     need = {"search_sk", "get_sk", "related_sk", "get_sk_file", "recent_sk", "sync_status"}
     say("OK" if need <= set(tools) else "FAIL", f"MCP handshake with token ({len(tools)} tools)",
         "token in .env must match the container (make down && make up) and Hermes config (make hermes)")
     say("OK" if mcp("tools/list", {}, "wrong")[0] == 401 else "FAIL", "wrong token is rejected (401)", "auth middleware broken: make logs")
     st, r = mcp("tools/call", {"name": "search_sk", "arguments": {"query": "ClusterXL"}}, token)
     res = r.get("result", {}) if isinstance(r, dict) else {}
-    hits = (res.get("structuredContent") or json.loads((res.get("content") or [{"text": "{}"}])[0]["text"])).get("results", [])
+    try:
+        hits = (res.get("structuredContent") or json.loads((res.get("content") or [{"text": "{}"}])[0]["text"])).get("results", [])
+    except (ValueError, KeyError, IndexError, AttributeError):
+        hits = []
     say("OK" if hits else "WARN", f"search_sk 'ClusterXL' -> {len(hits)} hits", "index empty or still building: make status")
 
     print("== Sync (Hermes writes, container reads)")
@@ -141,13 +144,14 @@ def main():
                 'make hermes-install ARGS="--apply"   then restart the gateway: hermes gateway restart')
         say("OK" if os.path.exists(cfg) and oct(os.stat(cfg).st_mode)[-3:] == "600" else "WARN", "config.yaml permissions", f"chmod 600 {cfg}")
         rc, out = run(["hermes", "mcp", "test", "chkp_sk"], 90)
-        say("OK" if rc == 0 and "fail" not in out.lower() else "FAIL", "hermes mcp test chkp_sk", "token/URL mismatch: make hermes shows the right values")
+        say("OK" if rc == 0 and "Connected" in out else "FAIL", "hermes mcp test chkp_sk", "token/URL mismatch: make hermes shows the right values")
         say("OK" if os.path.exists(os.path.join(HERMES_HOME, "skills", "chkp-sk", "SKILL.md")) else "FAIL", "skill chkp-sk installed", "make hermes-install ARGS=--apply")
         rc, out = run(["hermes", "cron", "list"], 60)
-        job = re.search(r"\[(\w+)\]\n(?:.*\n){0,8}?\s+Script:\s+cpsk_weekly\.sh", out)
+        block = next((b for b in re.split(r"\n(?=\s*[0-9a-f]{12} \[)", out) if re.search(r"Script:\s+cpsk_weekly\.sh", b)), "")
+        job = re.search(r"\[(\w+)\]", block)
         say("OK" if job and job[1] == "active" else "FAIL", "weekly cron job (cpsk_weekly.sh)" + (f" [{job[1]}]" if job else " missing"),
             'make hermes-install ARGS="--apply --deliver discord:<chat_id>"')
-        if job and re.search(r"Deliver:\s+(origin|local)\b", out[out.find("cpsk_weekly") - 600: out.find("cpsk_weekly") + 100]):
+        if job and re.search(r"Deliver:\s+(origin|local)\b", block):
             say("WARN", "cron delivers to origin/local: the weekly report will not reach IM", "hermes cron edit <id> --deliver discord:<chat_id>")
 
     print("== Optional")

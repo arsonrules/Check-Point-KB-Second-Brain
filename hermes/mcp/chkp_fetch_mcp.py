@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 try:                                         # mcp 1.x
     from mcp.server.fastmcp import FastMCP
@@ -38,12 +39,26 @@ def _ids(text: str) -> list[str] | str:
 
 
 def _run(script: str, args: list[str], timeout: int) -> tuple[int, str]:
+    """Run a script; on timeout stop WAITING but never kill it, so sync.py still saves failures/report and reindexes."""
+    os.makedirs(os.path.join(DATA, ".run"), exist_ok=True)
+    log_path = os.path.join(DATA, ".run", f"mcp_{script}_{time.time_ns()}.log")   # per call: concurrent calls don't clobber
+    with open(log_path, "w") as log:
+        p = subprocess.Popen([PY, os.path.join(SCRIPTS, script), *args], stdout=log, stderr=subprocess.STDOUT,
+                             start_new_session=True, env={**os.environ, "SK_DATA_DIR": DATA})
     try:
-        p = subprocess.run([PY, os.path.join(SCRIPTS, script), *args], capture_output=True, text=True, timeout=timeout,
-                           env={**os.environ, "SK_DATA_DIR": DATA})
-        return p.returncode, (p.stdout + p.stderr)[-2500:]
+        p.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout}s (a long run may still be finishing; check sync_status later)"
+        return 124, f"still running after {timeout}s; it will finish in the background (check sync_status later)"
+    with open(log_path, encoding="utf-8", errors="replace") as fh:
+        out = fh.read()[-2500:]
+    os.remove(log_path)
+    return p.returncode, out
+
+
+def _budget(n: int) -> int:
+    # sync.py worst case per call: 3 archiver runs + 30 s and 120 s in-run back-offs + 11 s reindex wait;
+    # capped below Hermes' 600 s tool timeout (the run is not killed when we stop waiting)
+    return min(180 + 60 * n + 160, 540)
 
 
 def _have(sk: str) -> bool:
@@ -88,7 +103,7 @@ def fetch_sk(ids: str, refresh: bool = False) -> dict:
     todo = [i for i in ids if i not in have]
     if not todo:
         return {"already_in_kb": have, "fetched": [], "failed": []}
-    rc, out = _run("sync.py", ["--ids", ",".join(todo)], 120 + 90 * len(todo))
+    rc, out = _run("sync.py", ["--ids", ",".join(todo)], _budget(len(todo)))
     return {**_outcome(todo, rc, out), "already_in_kb": have}
 
 
@@ -106,7 +121,7 @@ def fetch_login_sk(ids: str = "") -> dict:
             return {"fetched": [], "failed": [], "note": "no SK is waiting for login"}
     if len(ids) > MAX_IDS:
         return {"error": f"max {MAX_IDS} ids per call"}
-    rc, out = _run("sync.py", ["--login", "--ids", ",".join(ids)], 120 + 90 * len(ids))
+    rc, out = _run("sync.py", ["--login", "--ids", ",".join(ids)], _budget(len(ids)))
     return _outcome(ids, rc, out)
 
 
